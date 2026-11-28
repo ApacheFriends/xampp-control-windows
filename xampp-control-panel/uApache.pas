@@ -232,6 +232,7 @@ var
   RC: Cardinal;
 begin
   GlobalStatus := 'starting';
+  NetStatTable.UpdateTable;
   CheckPorts;
   if isService and Config.EnableServices.Apache then
   begin
@@ -270,6 +271,7 @@ var
   App: string;
   ErrMsg: string;
   RC: Cardinal;
+  hProc: THandle;
 begin
   GlobalStatus := 'stopping';
   if isService and Config.EnableServices.Apache then
@@ -302,8 +304,18 @@ begin
         begin
           AddLog(Format(_('Problem killing PID %d'), [pPID]), ltError);
           AddLog(_('Check that you have the proper privileges'), ltError);
+        end
+        else
+        begin
+          hProc := OpenProcess(SYNCHRONIZE, False, pPID);
+          if hProc <> 0 then
+          begin
+            WaitForSingleObject(hProc, 3000);
+            CloseHandle(hProc);
+          end;
         end;
       end;
+      NetStatTable.UpdateTable;
     end
     else
     begin
