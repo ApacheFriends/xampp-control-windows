@@ -210,7 +210,6 @@ procedure tNetstatTable.UpdateTable;
 var
   dwSize: DWORD;
   Res: DWORD;
-  //GetExtendedTcpTable: TGetExtendedTcpTable;
   i: integer;
   try_limit: integer;
   counter: integer;
@@ -226,27 +225,29 @@ begin
   if updating_table = 1 then
     exit;
 
-  updating := 1;
-
-  //if (DLLProcPointer = nil) or (hLibModule < HINSTANCE_ERROR) then
   if (hLibModule < HINSTANCE_ERROR) then
-  begin
     exit;
-  end;
 
-  //GetExtendedTcpTable := DLLProcPointer;
+  updating := 1;
+  localPTcpTable := nil;
   try
     try_limit := 10;
     counter := 0;
     dwSize := 0;
-    Res := GetExtendedTcpTable(localPTcpTable, @dwSize, False, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
+    Res := GetExtendedTcpTable(nil, @dwSize, False, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
     while ((Res = ERROR_INSUFFICIENT_BUFFER) and (counter < try_limit)) do
     begin
-      GetMem(localPTcpTable, dwSize); // das API hat die "gewünschte" Grösse gesetzt
+      if localPTcpTable <> nil then
+      begin
+        FreeMem(localPTcpTable);
+        localPTcpTable := nil;
+      end;
+      GetMem(localPTcpTable, dwSize);
       Res := GetExtendedTcpTable(localPTcpTable, @dwSize, False, AF_INET, TCP_TABLE_OWNER_PID_ALL, 0);
       inc(counter);
     end;
-    if (Res = NO_ERROR) then
+
+    if (Res = NO_ERROR) and (localPTcpTable <> nil) then
     begin
       for i := 0 to localPTcpTable.dwNumEntries - 1 do
       begin
@@ -256,13 +257,10 @@ begin
 
       auxPTcpTable := pTcpTable;
       pTcpTable := localPTcpTable;
+      localPTcpTable := nil;
 
       if auxPTcpTable <> nil then
-      begin
         FreeMem(auxPTcpTable);
-        auxPTcpTable := nil;
-      end;
-
     end
     else if (Res = ERROR_NO_DATA) then
     begin
@@ -271,23 +269,17 @@ begin
         FreeMem(pTcpTable);
         pTcpTable := nil;
       end;
-      exit;
     end
     else
     begin
-      fMain.AddLog('NetStatTable', Format('NetStat TCP service stopped. Please restart the control panel. Returned %d',[Res]), ltError);
-      if pTcpTable <> nil then
-      begin
-        FreeMem(pTcpTable);
-        pTcpTable := nil;
-      end;
-      exit;
-      //raiseLastOSError(); // Error-Handling
+      if Res <> DWORD($C0000001) then
+        fMain.AddLog('NetStatTable', Format('NetStat TCP query failed (will retry). Returned %d', [Integer(Res)]), ltDebug);
     end;
   finally
-    // If (pTcpTable <> Nil) Then FreeMem(pTcpTable);
+    if localPTcpTable <> nil then
+      FreeMem(localPTcpTable);
+    updating := 0;
   end;
-  updating := 0;
 end;
 
 initialization
