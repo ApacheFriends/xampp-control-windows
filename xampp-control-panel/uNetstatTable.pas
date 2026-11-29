@@ -149,7 +149,8 @@ begin
   //fMain.updateTimerNetworking(False);
   for i := 0 to NetStatTable.pTcpTable.dwNumEntries - 1 do
   begin
-    if NetStatTable.pTcpTable.table[i].dwLocalPort = Cardinal(port) then
+    if (NetStatTable.pTcpTable.table[i].dwLocalPort = Cardinal(port)) and
+       (NetStatTable.pTcpTable.table[i].dwState = MIB_TCP_STATE_LISTEN) then
     begin
       pid := NetStatTable.pTcpTable.table[i].dwOwningPid;
       path := Processes.GetProcessName(pid);
@@ -176,7 +177,8 @@ begin
   //fMain.updateTimerNetworking(False);
   for i := 0 to NetStatTable.pTcpTable.dwNumEntries - 1 do
   begin
-    if NetStatTable.pTcpTable.table[i].dwLocalPort = Cardinal(port) then
+    if (NetStatTable.pTcpTable.table[i].dwLocalPort = Cardinal(port)) and
+       (NetStatTable.pTcpTable.table[i].dwState = MIB_TCP_STATE_LISTEN) then
     begin
       result := NetStatTable.pTcpTable.table[i].dwOwningPid;
       getting_data_4 := 0;
@@ -249,11 +251,18 @@ begin
 
     if (Res = NO_ERROR) and (localPTcpTable <> nil) then
     begin
+      counter := 0;
       for i := 0 to localPTcpTable.dwNumEntries - 1 do
       begin
-        localPTcpTable.table[i].dwLocalPort := ((localPTcpTable.table[i].dwLocalPort and $FF00) shr 8) or ((localPTcpTable.table[i].dwLocalPort and $00FF) shl 8);
-        localPTcpTable.table[i].dwRemotePort := ((localPTcpTable.table[i].dwRemotePort and $FF00) shr 8) or ((localPTcpTable.table[i].dwRemotePort and $00FF) shl 8);
+        if localPTcpTable.table[i].dwOwningPid <> 0 then
+        begin
+          localPTcpTable.table[counter] := localPTcpTable.table[i];
+          localPTcpTable.table[counter].dwLocalPort := ((localPTcpTable.table[counter].dwLocalPort and $FF00) shr 8) or ((localPTcpTable.table[counter].dwLocalPort and $00FF) shl 8);
+          localPTcpTable.table[counter].dwRemotePort := ((localPTcpTable.table[counter].dwRemotePort and $FF00) shr 8) or ((localPTcpTable.table[counter].dwRemotePort and $00FF) shl 8);
+          inc(counter);
+        end;
       end;
+      localPTcpTable.dwNumEntries := counter;
 
       auxPTcpTable := pTcpTable;
       pTcpTable := localPTcpTable;
