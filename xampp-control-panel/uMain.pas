@@ -19,7 +19,8 @@ uses
   Controls, Forms,
   Dialogs, StdCtrls, ExtCtrls, ComCtrls, Buttons, uTools, uTomcat,
   uApache, uMySQL, uFileZilla, uMercury, uNetstat, uNetstatTable, Menus,
-  IniFiles, AppEvnts, ImgList, JCLDebug, JCLSysInfo, uProcesses_new;
+  IniFiles, AppEvnts, ImgList, JCLDebug, JCLSysInfo, uProcesses_new,
+  System.ImageList;
 
 type
   TfMain = class(TForm)
@@ -161,6 +162,7 @@ type
     Mercury: tMercury;
     Tomcat: tTomcat;
     WindowsShutdownInProgress: Boolean;
+    ShutdownBlockActive: Boolean;
     procedure UpdateStatusAll;
     function TryGuessXamppVersion: string;
     procedure EditConfigLogs(ConfigFile: string);
@@ -169,6 +171,7 @@ type
     procedure GeneralPUAddUser(text: string; hint: string = '');
     procedure GeneralPUAddUserFromSL(sl: tStringList);
     procedure WMQueryEndSession(var Msg: TWMQueryEndSession); message WM_QueryEndSession; // detect Windows shutdown message
+    procedure WMEndSession(var Msg: TWMEndSession); message WM_EndSession;
     procedure WriteLogToFile;
     procedure updateTimerStatus(enabled: Boolean);
   public
@@ -184,6 +187,9 @@ var
 implementation
 
 uses uConfig, uHelp;
+
+function ShutdownBlockReasonCreate(hWnd: HWND; pwszReason: LPCWSTR): BOOL; stdcall; external 'user32.dll';
+function ShutdownBlockReasonDestroy(hWnd: HWND): BOOL; stdcall; external 'user32.dll';
 
 {$R *.dfm}
 
@@ -994,6 +1000,7 @@ begin
     self.Height := Config.WindowSettings.Height;
 
   WindowsShutdownInProgress := false;
+  SetProcessShutdownParameters($3FF, 0); // Register highest application shutdown priority so Windows notifies us before mysqld.exe ($280)
 
   if IsWindows64 then
     Bitness := '64-bit'
@@ -1342,8 +1349,40 @@ end;
 procedure TfMain.WMQueryEndSession(var Msg: TWMQueryEndSession);
 begin
   WindowsShutdownInProgress := True;
+  // Only guard standalone MySQL; Windows SCM handles service shutdown cleanly on its own
+  if Config.EnableModules.MySQL and MySQL.isRunning and not (MySQL.isService and Config.EnableServices.MySQL) then
+  begin
+    if not ShutdownBlockActive then
+      ShutdownBlockActive := ShutdownBlockReasonCreate(Handle, PChar(_('Shutting down MariaDB/MySQL cleanly...')));
+  end;
+  Msg.Result := 1;
+end;
+
+procedure TfMain.WMEndSession(var Msg: TWMEndSession);
+begin
+  if Msg.EndSession then
+  begin
+    WindowsShutdownInProgress := True;
+    try
+      if Config.EnableModules.MySQL and MySQL.isRunning and not (MySQL.isService and Config.EnableServices.MySQL) then
+        MySQL.Stop;
+    finally
+      if ShutdownBlockActive then
+      begin
+        ShutdownBlockReasonDestroy(Handle);
+        ShutdownBlockActive := False;
+      end;
+    end;
     miTerminateClick(nil);
+  end
+  else if ShutdownBlockActive then
+  begin
+    ShutdownBlockReasonDestroy(Handle);
+    ShutdownBlockActive := False;
+    WindowsShutdownInProgress := False;
+  end;
   inherited;
 end;
 
 end.
+

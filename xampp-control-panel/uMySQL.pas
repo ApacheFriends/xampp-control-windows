@@ -286,16 +286,24 @@ begin
         AddLog(_('Attempting to stop') + ' ' + cModuleName + ' ' + Format('(PID: %d)', [pPID]));
         GracefulOK := False;
         hProc := OpenProcess(SYNCHRONIZE or PROCESS_QUERY_INFORMATION, False, pPID);
+        if hProc = 0 then
+        begin
+          AddLog(Format(_('%s (PID: %d) not present; graceful shutdown not possible.'), [cModuleName, pPID]));
+          continue;
+        end;
         hEvent := 0;
+        // Standalone mysqld.exe creates its shutdown event in the user's Session namespace rather than Global\
         if ProcessIdToSessionId(pPID, SessionID) and (SessionID > 0) then
           hEvent := OpenEvent(EVENT_MODIFY_STATE, False, PChar(Format('Session\%d\MySQLShutdown%d', [SessionID, pPID])));
         if hEvent = 0 then
           hEvent := OpenEvent(EVENT_MODIFY_STATE, False, PChar(Format('Global\MySQLShutdown%d', [pPID])));
         if (hProc <> 0) and (hEvent <> 0) then
         begin
+          AddLog(Format(_('Requesting graceful %s shutdown (PID: %d)...'), [cModuleName, pPID]));
           if SetEvent(hEvent) then
           begin
-            for j := 1 to 5 do
+            // Allow up to 45s (15 x 3s) for large InnoDB buffer pool flushes while keeping UI responsive
+            for j := 1 to 15 do
             begin
               if WaitForSingleObject(hProc, 3000) = WAIT_OBJECT_0 then
               begin
@@ -312,15 +320,15 @@ begin
         if hProc <> 0 then
           CloseHandle(hProc);
         if GracefulOK then
-          AddLog(Format(_('%s (PID: %d) stopped cleanly'), [cModuleName, pPID]), ltDebug)
+          AddLog(Format(_('Graceful %s shutdown successful (PID: %d)'), [cModuleName, pPID]))
         else
         begin
-          AddLog(Format(_('Graceful shutdown timed out or unavailable for %s (PID: %d); forcing termination...'), [cModuleName, pPID]), ltError);
-          if not TerminateProcessByID(pPID) then
+          if TerminateProcessByID(pPID) then
+            AddLog(Format(_('Graceful %s shutdown failed or timed out (PID: %d); %s terminated successfully.'), [cModuleName, pPID, cModuleName]), ltError)
+          else
           begin
             RC := GetLastError;
-            AddLog(Format(_('Problem killing PID %d (error %d)'), [pPID, RC]), ltError);
-            AddLog(_('Check that you have the proper privileges'), ltError);
+            AddLog(Format(_('Graceful %s shutdown failed or timed out (PID: %d); %s termination failed (error %d).'), [cModuleName, pPID, cModuleName, RC]), ltError);
           end;
         end;
       end;
