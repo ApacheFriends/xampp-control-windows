@@ -3,7 +3,8 @@ unit uTools;
 interface
 
 uses GnuGettext, Classes, Graphics, Windows, SysUtils, TlHelp32, ShellAPI,
-  Forms, Dialogs, IniFiles, Character, JCLSecurity, StrUtils, JCLFileUtils;
+  Forms, Dialogs, IniFiles, Character, JCLSecurity, StrUtils, JCLFileUtils,
+  System.UITypes;
 
 const
   cRunningColor = 200 * $10000 + 255 * $100 + 200;
@@ -437,7 +438,7 @@ begin
   j := 0;
   for i := 1 to Length(s) do
   begin
-    if not TCharacter.IsWhiteSpace(s[i]) then
+    if not s[i].IsWhiteSpace then
     begin
       inc(j);
       Result[j] := s[i];

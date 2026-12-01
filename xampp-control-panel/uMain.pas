@@ -20,7 +20,7 @@ uses
   Dialogs, StdCtrls, ExtCtrls, ComCtrls, Buttons, uTools, uTomcat,
   uApache, uMySQL, uFileZilla, uMercury, uNetstat, uNetstatTable, Menus,
   IniFiles, AppEvnts, ImgList, JCLDebug, JCLSysInfo, uProcesses_new,
-  System.ImageList;
+  System.ImageList, System.UITypes;
 
 type
   TfMain = class(TForm)
