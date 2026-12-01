@@ -6,8 +6,18 @@ uses GnuGettext, uBaseModule, SysUtils, Classes, Windows, ExtCtrls, StdCtrls, Bu
 
 type
   tMySQL = class(tBaseModule)
+  private
+    GracefulShutdownState: Cardinal;
+    function SendShutdownSignal(pPID: Integer): Boolean;
+    function HasShutdownSucceeded: Boolean;
+    procedure StopByUser;
+    procedure StopBySystemLogoff;
+  public
     OldPIDs, OldPorts: string;
     GlobalStatus: string;
+    function PermitSystemLogoff: Boolean;
+    function GetLogoffBlockReason: string;
+    procedure MonitorGracefulShutdown;
     procedure ServiceInstall; override;
     procedure ServiceUnInstall; override;
     procedure Start; override;
@@ -27,6 +37,10 @@ uses uMain;
 
 const
   cModuleName = 'MySQL';
+  cGracefulShutdownInactive = 0;     // Sentinel state indicating no graceful shutdown is currently in progress
+  cGracefulShutdownTimedOut = 1;     // Sentinel state indicating graceful shutdown timed out during Windows logoff
+  cGracefulShutdownWait     = 45000; // Maximum wait (45s) for large InnoDB buffer pool flushes before force-terminating
+  cSystemLogoffWait         = 3000;  // Initial wait (3s) during Windows logoff before displaying the darkened block screen
 
   { tMySQL }
 
@@ -222,6 +236,10 @@ var
   App: string;
   RC: Cardinal;
 begin
+  if not bStartStop.Enabled then
+    Exit;
+  bStartStop.Enabled := False;
+  fmain.MySQLTrayControl.Enabled := False;
   GlobalStatus := 'starting';
   NetStatTable.UpdateTable;
   CheckPorts;
@@ -236,6 +254,8 @@ begin
     else
     begin
       AddLog(Format(_('There may be an error, return code: %d - %s'), [RC, SystemErrorMessage(RC)]), ltError);
+      bStartStop.Enabled := True;
+      fmain.MySQLTrayControl.Enabled := True;
     end;
   end
   else
@@ -249,20 +269,182 @@ begin
     else
     begin
       AddLog(Format(_('There may be an error, return code: %d - %s'), [RC, SystemErrorMessage(RC)]), ltError);
+      bStartStop.Enabled := True;
+      fmain.MySQLTrayControl.Enabled := True;
+    end;
+  end;
+end;
+
+function tMySQL.SendShutdownSignal(pPID: Integer): Boolean;
+var
+  SessionID: Cardinal;
+  hEvent: THandle;
+begin
+  Result := False;
+  hEvent := 0;
+  // Standalone mysqld.exe creates its shutdown event in the user's Session namespace rather than Global\
+  if ProcessIdToSessionId(pPID, SessionID) and (SessionID > 0) then
+    hEvent := OpenEvent(SYNCHRONIZE or EVENT_MODIFY_STATE, False, PChar(Format('Session\%d\MySQLShutdown%d', [SessionID, pPID])));
+  if hEvent = 0 then
+    hEvent := OpenEvent(SYNCHRONIZE or EVENT_MODIFY_STATE, False, PChar(Format('Global\MySQLShutdown%d', [pPID])));
+  if hEvent <> 0 then
+  begin
+    if (WaitForSingleObject(hEvent, 0) = WAIT_OBJECT_0) or SetEvent(hEvent) then
+      Result := True;
+    CloseHandle(hEvent);
+  end;
+end;
+
+function tMySQL.HasShutdownSucceeded: Boolean;
+var
+  i, pPID: integer;
+  ExitCode: Cardinal;
+  hProc: THandle;
+begin
+  Result := True;
+  for i := 0 to PIDList.Count - 1 do
+  begin
+    pPID := integer(PIDList[i]);
+    hProc := OpenProcess(SYNCHRONIZE or PROCESS_QUERY_INFORMATION, False, pPID);
+    if hProc <> 0 then
+    begin
+      if not ((WaitForSingleObject(hProc, 0) = WAIT_OBJECT_0) and GetExitCodeProcess(hProc, ExitCode) and (ExitCode = 0)) then
+        Result := False;
+      CloseHandle(hProc);
+    end;
+  end;
+end;
+
+function tMySQL.PermitSystemLogoff: Boolean;
+begin
+  // Only guard standalone MySQL; Windows SCM handles service shutdown cleanly on its own
+  if isRunning and not (isService and Config.EnableServices.MySQL) then
+  begin
+    Stop;
+    Result := HasShutdownSucceeded;
+    if Result then
+    begin
+      AddLog(Format(_('Graceful %s shutdown successful'), [cModuleName]));
+      GracefulShutdownState := cGracefulShutdownInactive;
+    end;
+  end
+  else
+    Result := True;
+end;
+
+function tMySQL.GetLogoffBlockReason: string;
+begin
+  if (GracefulShutdownState = cGracefulShutdownInactive) or not isRunning then
+    Result := ''
+  else if (GracefulShutdownState = cGracefulShutdownTimedOut) or ((GetTickCount - GracefulShutdownState) >= cGracefulShutdownWait) then
+    Result := _('MariaDB/MySQL failed to shut down gracefully - click Cancel')
+  else
+    Result := _('Shutting down MariaDB/MySQL gracefully...');
+end;
+
+procedure tMySQL.MonitorGracefulShutdown;
+var
+  i, pPID: integer;
+  hProc: THandle;
+begin
+  if GracefulShutdownState = cGracefulShutdownInactive then
+    Exit;
+
+  if not isRunning then
+  begin
+    AddLog(Format(_('Graceful %s shutdown successful'), [cModuleName]));
+    GracefulShutdownState := cGracefulShutdownInactive;
+    NetStatTable.UpdateTable;
+    Exit;
+  end;
+
+  if GracefulShutdownState = cGracefulShutdownTimedOut then
+    Exit;
+
+  for i := 0 to PIDList.Count - 1 do
+    SendShutdownSignal(integer(PIDList[i]));
+
+  if (GetTickCount - GracefulShutdownState) >= cGracefulShutdownWait then
+  begin
+    if not IsSystemEndingSession then
+    begin
+      for i := 0 to PIDList.Count - 1 do
+      begin
+        pPID := integer(PIDList[i]);
+        hProc := OpenProcess(SYNCHRONIZE, False, pPID);
+        if hProc <> 0 then
+        begin
+          if WaitForSingleObject(hProc, 0) <> WAIT_OBJECT_0 then
+          begin
+            if TerminateProcessByID(pPID) then
+              AddLog(Format(_('Graceful %s shutdown failed or timed out (PID: %d); %s terminated successfully.'), [cModuleName, pPID, cModuleName]), ltError)
+            else
+              AddLog(Format(_('Graceful %s shutdown failed or timed out (PID: %d); %s termination failed (error %d).'), [cModuleName, pPID, cModuleName, GetLastError]), ltError);
+          end;
+          CloseHandle(hProc);
+        end;
+      end;
+      GracefulShutdownState := cGracefulShutdownInactive;
+      NetStatTable.UpdateTable;
+    end
+    else
+    begin
+      AddLog(Format(_('Graceful %s shutdown failed or timed out during Windows logoff.'), [cModuleName]), ltError);
+      GracefulShutdownState := cGracefulShutdownTimedOut;
     end;
   end;
 end;
 
 procedure tMySQL.Stop;
 var
-  i, j, pPID: integer;
-  App: string;
-  ErrMsg: string;
-  RC, ExitCode, SessionID: Cardinal;
-  hProc, hEvent: THandle;
-  GracefulOK: Boolean;
+  AlreadyStopping: Boolean;
 begin
+  AlreadyStopping := (GlobalStatus = 'stopping');
   GlobalStatus := 'stopping';
+  if not (isService and Config.EnableServices.MySQL) then
+  begin
+    bStartStop.Caption := _('Kill');
+    if GracefulShutdownState <= cGracefulShutdownTimedOut then
+      GracefulShutdownState := GetTickCount;
+  end;
+  if IsSystemEndingSession then
+    StopBySystemLogoff
+  else if AlreadyStopping and not (isService and Config.EnableServices.MySQL) then
+  begin
+    if PIDList.Count > 0 then
+    begin
+      for var i := 0 to PIDList.Count - 1 do
+      begin
+        var pPID := integer(PIDList[i]);
+        var hProc := OpenProcess(SYNCHRONIZE, False, pPID);
+        if hProc <> 0 then
+        begin
+          if WaitForSingleObject(hProc, 0) <> WAIT_OBJECT_0 then
+          begin
+            if TerminateProcessByID(pPID) then
+              AddLog(Format(_('%s (PID: %d) terminated by user request.'), [cModuleName, pPID]), ltError)
+            else
+              AddLog(Format(_('%s termination failed (PID: %d, error %d).'), [cModuleName, pPID, GetLastError]), ltError);
+          end;
+          CloseHandle(hProc);
+        end;
+      end;
+      GracefulShutdownState := cGracefulShutdownInactive;
+      NetStatTable.UpdateTable;
+    end
+    else
+      AddLog(_('No PIDs found?!'));
+  end
+  else
+    StopByUser;
+end;
+
+procedure tMySQL.StopByUser;
+var
+  i, pPID: integer;
+  App: string;
+  RC: Cardinal;
+begin
   if isService and Config.EnableServices.MySQL then
   begin
     AddLog(Format(_('Attempting to stop %s service...'), [cModuleName]));
@@ -272,73 +454,48 @@ begin
     if RC = 0 then
       AddLog(Format(_('Return code: %d'), [RC]), ltDebug)
     else
-    begin
       AddLog(Format(_('There may be an error, return code: %d - %s'), [RC, SystemErrorMessage(RC)]), ltError);
+  end
+  else if PIDList.Count > 0 then
+  begin
+    for i := 0 to PIDList.Count - 1 do
+    begin
+      pPID := integer(PIDList[i]);
+      AddLog(_('Attempting to stop') + ' ' + cModuleName + ' ' + Format('(PID: %d)', [pPID]));
+      AddLog(Format(_('Requesting graceful %s shutdown (PID: %d)...'), [cModuleName, pPID]));
+      SendShutdownSignal(pPID);
     end;
   end
   else
+    AddLog(_('No PIDs found?!'));
+end;
+
+procedure tMySQL.StopBySystemLogoff;
+var
+  i, pPID: integer;
+  hProc: THandle;
+begin
+  if PIDList.Count > 0 then
   begin
-    if PIDList.Count > 0 then
+    for i := 0 to PIDList.Count - 1 do
     begin
-      for i := 0 to PIDList.Count - 1 do
+      pPID := integer(PIDList[i]);
+      AddLog(_('Attempting to stop') + ' ' + cModuleName + ' ' + Format('(PID: %d)', [pPID]));
+      AddLog(Format(_('Requesting graceful %s shutdown (PID: %d)...'), [cModuleName, pPID]));
+      if SendShutdownSignal(pPID) then
       begin
-        pPID := integer(PIDList[i]);
-        AddLog(_('Attempting to stop') + ' ' + cModuleName + ' ' + Format('(PID: %d)', [pPID]));
-        GracefulOK := False;
-        hProc := OpenProcess(SYNCHRONIZE or PROCESS_QUERY_INFORMATION, False, pPID);
-        if hProc = 0 then
-        begin
-          AddLog(Format(_('%s (PID: %d) not present; graceful shutdown not possible.'), [cModuleName, pPID]));
-          continue;
-        end;
-        hEvent := 0;
-        // Standalone mysqld.exe creates its shutdown event in the user's Session namespace rather than Global\
-        if ProcessIdToSessionId(pPID, SessionID) and (SessionID > 0) then
-          hEvent := OpenEvent(EVENT_MODIFY_STATE, False, PChar(Format('Session\%d\MySQLShutdown%d', [SessionID, pPID])));
-        if hEvent = 0 then
-          hEvent := OpenEvent(EVENT_MODIFY_STATE, False, PChar(Format('Global\MySQLShutdown%d', [pPID])));
-        if (hProc <> 0) and (hEvent <> 0) then
-        begin
-          AddLog(Format(_('Requesting graceful %s shutdown (PID: %d)...'), [cModuleName, pPID]));
-          if SetEvent(hEvent) then
-          begin
-            // Allow up to 45s (15 x 3s) for large InnoDB buffer pool flushes while keeping UI responsive
-            for j := 1 to 15 do
-            begin
-              if WaitForSingleObject(hProc, 3000) = WAIT_OBJECT_0 then
-              begin
-                if GetExitCodeProcess(hProc, ExitCode) and (ExitCode = 0) then
-                  GracefulOK := True;
-                break;
-              end;
-              Application.ProcessMessages;
-            end;
-          end;
-        end;
-        if hEvent <> 0 then
-          CloseHandle(hEvent);
+        hProc := OpenProcess(SYNCHRONIZE, False, pPID);
         if hProc <> 0 then
-          CloseHandle(hProc);
-        if GracefulOK then
-          AddLog(Format(_('Graceful %s shutdown successful (PID: %d)'), [cModuleName, pPID]))
-        else
         begin
-          if TerminateProcessByID(pPID) then
-            AddLog(Format(_('Graceful %s shutdown failed or timed out (PID: %d); %s terminated successfully.'), [cModuleName, pPID, cModuleName]), ltError)
-          else
-          begin
-            RC := GetLastError;
-            AddLog(Format(_('Graceful %s shutdown failed or timed out (PID: %d); %s termination failed (error %d).'), [cModuleName, pPID, cModuleName, RC]), ltError);
-          end;
+          // Non-pumping wait avoids WM_QUERYENDSESSION re-entrancy during the initial Windows logoff window
+          WaitForSingleObject(hProc, cSystemLogoffWait);
+          CloseHandle(hProc);
         end;
       end;
-      NetStatTable.UpdateTable;
-    end
-    else
-    begin
-      AddLog(_('No PIDs found?!'));
     end;
-  end;
+  end
+  else
+    AddLog(_('No PIDs found?!'));
 end;
 
 procedure tMySQL.UpdateStatus;
@@ -459,17 +616,21 @@ begin
   begin
     pStatus.Color := cRunningColor;
     bStartStop.Caption := _('Stop');
+    bStartStop.Enabled := True;
     bAdmin.Enabled := True;
     fmain.MySQLTray.ImageIndex := 15;
     fmain.MySQLTrayControl.Caption := _('Stop');
+    fmain.MySQLTrayControl.Enabled := True;
   end
   else
   begin
     pStatus.Color := cStoppedColor;
     bStartStop.Caption := _('Start');
+    bStartStop.Enabled := True;
     bAdmin.Enabled := False;
     fmain.MySQLTray.ImageIndex := 16;
     fmain.MySQLTrayControl.Caption := _('Start');
+    fmain.MySQLTrayControl.Enabled := True;
   end;
 end;
 

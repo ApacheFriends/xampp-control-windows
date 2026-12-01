@@ -161,9 +161,7 @@ type
     FileZilla: tFileZilla;
     Mercury: tMercury;
     Tomcat: tTomcat;
-    WindowsShutdownInProgress: Boolean;
     ShutdownBlockActive: Boolean;
-    procedure UpdateStatusAll;
     function TryGuessXamppVersion: string;
     procedure EditConfigLogs(ConfigFile: string);
     procedure GeneralPUClear;
@@ -174,6 +172,7 @@ type
     procedure WMEndSession(var Msg: TWMEndSession); message WM_EndSession;
     procedure WriteLogToFile;
     procedure updateTimerStatus(enabled: Boolean);
+    procedure UpdateStatusAll;
   public
     procedure updateTimerNetworking(enabled: Boolean);
     procedure AddLog(module, log: string; LogType: tLogType = ltDefault); overload;
@@ -187,9 +186,6 @@ var
 implementation
 
 uses uConfig, uHelp;
-
-function ShutdownBlockReasonCreate(hWnd: HWND; pwszReason: LPCWSTR): BOOL; stdcall; external 'user32.dll';
-function ShutdownBlockReasonDestroy(hWnd: HWND): BOOL; stdcall; external 'user32.dll';
 
 {$R *.dfm}
 
@@ -950,7 +946,7 @@ end;
 
 procedure TfMain.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
 begin
-  if WindowsShutdownInProgress then
+  if IsSystemEndingSession then
   begin
     CanClose := True;
   end
@@ -999,8 +995,7 @@ begin
   if (Config.WindowSettings.Height <> -1) then
     self.Height := Config.WindowSettings.Height;
 
-  WindowsShutdownInProgress := false;
-  SetProcessShutdownParameters($3FF, 0); // Register highest application shutdown priority so Windows notifies us before mysqld.exe ($280)
+  RegisterEarlyShutdown; // Register highest application shutdown priority so Windows notifies us before mysqld.exe ($280)
 
   if IsWindows64 then
     Bitness := '64-bit'
@@ -1257,8 +1252,25 @@ begin
 end;
 
 procedure TfMain.TimerUpdateStatusTimer(Sender: TObject);
+var
+  BlockReason: string;
 begin
   UpdateStatusAll;
+  if Config.EnableModules.MySQL then
+  begin
+    MySQL.MonitorGracefulShutdown;
+    if ShutdownBlockActive then
+    begin
+      BlockReason := MySQL.GetLogoffBlockReason;
+      if BlockReason = '' then
+      begin
+        ClearShutdownBlockReason(Handle);
+        ShutdownBlockActive := False;
+      end
+      else
+        SetShutdownBlockReason(Handle, BlockReason);
+    end;
+  end;
 end;
 
 procedure TfMain.TimerUpdateNetworkingTimer(Sender: TObject);
@@ -1348,38 +1360,38 @@ end;
 
 procedure TfMain.WMQueryEndSession(var Msg: TWMQueryEndSession);
 begin
-  WindowsShutdownInProgress := True;
-  // Only guard standalone MySQL; Windows SCM handles service shutdown cleanly on its own
-  if Config.EnableModules.MySQL and MySQL.isRunning and not (MySQL.isService and Config.EnableServices.MySQL) then
+  if Config.EnableModules.MySQL and not MySQL.PermitSystemLogoff then
   begin
     if not ShutdownBlockActive then
-      ShutdownBlockActive := ShutdownBlockReasonCreate(Handle, PChar(_('Shutting down MariaDB/MySQL cleanly...')));
+      ShutdownBlockActive := SetShutdownBlockReason(Handle, MySQL.GetLogoffBlockReason);
+    Msg.Result := 0;
+  end
+  else
+  begin
+    if ShutdownBlockActive then
+    begin
+      ClearShutdownBlockReason(Handle);
+      ShutdownBlockActive := False;
+    end;
+    Msg.Result := 1;
   end;
-  Msg.Result := 1;
 end;
 
 procedure TfMain.WMEndSession(var Msg: TWMEndSession);
 begin
   if Msg.EndSession then
   begin
-    WindowsShutdownInProgress := True;
-    try
-      if Config.EnableModules.MySQL and MySQL.isRunning and not (MySQL.isService and Config.EnableServices.MySQL) then
-        MySQL.Stop;
-    finally
-      if ShutdownBlockActive then
-      begin
-        ShutdownBlockReasonDestroy(Handle);
-        ShutdownBlockActive := False;
-      end;
+    if ShutdownBlockActive then
+    begin
+      ClearShutdownBlockReason(Handle);
+      ShutdownBlockActive := False;
     end;
     miTerminateClick(nil);
   end
   else if ShutdownBlockActive then
   begin
-    ShutdownBlockReasonDestroy(Handle);
+    ClearShutdownBlockReason(Handle);
     ShutdownBlockActive := False;
-    WindowsShutdownInProgress := False;
   end;
   inherited;
 end;

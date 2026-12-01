@@ -146,6 +146,7 @@ var
 procedure LoadSettings;
 procedure SaveSettings;
 procedure GetSubDirectories(const directory : string; list : TStrings);
+procedure RegisterEarlyShutdown;
 function FindMatchText(Strings: TStrings; const SubStr: string): Integer;
 function GetWinDir: string;
 function IsWindowsAdmin: boolean;
@@ -160,10 +161,16 @@ function TerminateProcessByID(ProcessID: Cardinal): Boolean;
 function RemoveWhiteSpace(const s: string): string;
 function RemoveDuplicatePorts(s: string): string;
 function CompareStrings(List: TStringList; Index1, Index2: Integer): Integer;
+function IsSystemEndingSession: Boolean;
+function SetShutdownBlockReason(Wnd: HWND; const Reason: string): Boolean;
+function ClearShutdownBlockReason(Wnd: HWND): Boolean;
 
 implementation
 
 uses uMain;
+
+function ShutdownBlockReasonCreate(hWnd: HWND; pwszReason: LPCWSTR): BOOL; stdcall; external 'user32.dll';
+function ShutdownBlockReasonDestroy(hWnd: HWND): BOOL; stdcall; external 'user32.dll';
 
 procedure LoadSettings;
 var
@@ -700,6 +707,26 @@ begin
     Result := 'it'
   else
     Result := 'en';
+end;
+
+procedure RegisterEarlyShutdown;
+begin
+  SetProcessShutdownParameters($3FF, 0);
+end;
+
+function IsSystemEndingSession: Boolean;
+begin
+  Result := GetSystemMetrics(SM_SHUTTINGDOWN) <> 0;
+end;
+
+function SetShutdownBlockReason(Wnd: HWND; const Reason: string): Boolean;
+begin
+  Result := ShutdownBlockReasonCreate(Wnd, PChar(Reason));
+end;
+
+function ClearShutdownBlockReason(Wnd: HWND): Boolean;
+begin
+  Result := ShutdownBlockReasonDestroy(Wnd);
 end;
 
 { tConfig }
