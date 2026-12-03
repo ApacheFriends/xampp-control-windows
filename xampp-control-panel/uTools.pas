@@ -548,14 +548,12 @@ begin
 end;
 
 function ExecuteFile(FileName, Params, DefaultDir: string; ShowCmd: integer): THandle;
-var
-  zFileName, zParams, zDir: array [0 .. 255] of Char;
 begin
   if DefaultDir = '' then
     DefaultDir := BaseDir;
   try
-    Result := ShellExecute(Application.MainForm.Handle, 'open', StrPCopy(zFileName, FileName), StrPCopy(zParams, Params),
-      StrPCopy(zDir, DefaultDir), ShowCmd);
+    Result := ShellExecute(Application.MainForm.Handle, 'open', PChar(FileName), PChar(Params),
+      PChar(DefaultDir), ShowCmd);
   except
     fMain.AddLog('Tools', Format('EXCEPTION: Problem executing file %s',[FileName]), ltError);
     Result := 0;
