@@ -946,18 +946,18 @@ var
   IDs: PTranslationIDList;
   IDCount: integer;
   FixedInfoData: PVSFixedFileInfo;
-  TempFilename: array [0 .. 255] of char;
+  TempFilename: string;
 begin
   FTranslationIDs.Clear;
   FFixedInfo.Data := nil;
   if FVersionInfo <> nil then
     FreeMem(FVersionInfo, FVersionInfoSize);
-  StrPCopy(TempFilename, GetResourceFilename);
+  TempFilename := GetResourceFilename;
 
   { Denis Kopprasch: added a try-Except because GetFileVersionInfoSize can fail
     with an invalid pointer or something like that! }
   try
-    FVersionInfoSize := GetFileVersionInfoSize(TempFilename, Dummy);
+    FVersionInfoSize := GetFileVersionInfoSize(PChar(TempFilename), Dummy);
   except
     FVersionInfoSize := 0;
   end;
@@ -971,7 +971,7 @@ begin
   else
   begin
     GetMem(FVersionInfo, FVersionInfoSize);
-    GetFileVersionInfo(TempFilename, Dummy, FVersionInfoSize, FVersionInfo);
+    GetFileVersionInfo(PChar(TempFilename), Dummy, FVersionInfoSize, FVersionInfo);
 
     VerQueryValue(FVersionInfo, '\', pointer(FixedInfoData), QueryLen);
     FFixedInfo.Data := FixedInfoData;
@@ -1077,15 +1077,15 @@ function TdfsVersionInfoResource.GetResourceStr(Index: string): string;
 var
   ResStr: PChar;
   StrLen: UINT;
-  SubBlock: array [0 .. 255] of char;
+  SubBlock: string;
   LangCharSet: string;
 begin
   if FTranslationIDIndex < FTranslationIDs.Count then
     LangCharSet := FTranslationIDs[FTranslationIDIndex]
   else
     LangCharSet := DEFAULT_LANG_CHAR_SET;
-  StrPCopy(SubBlock, '\StringFileInfo\' + LangCharSet + '\' + Index);
-  if (FVersionInfo <> nil) and VerQueryValue(FVersionInfo, SubBlock, pointer(ResStr), StrLen) then
+  SubBlock := '\StringFileInfo\' + LangCharSet + '\' + Index;
+  if (FVersionInfo <> nil) and VerQueryValue(FVersionInfo, PChar(SubBlock), pointer(ResStr), StrLen) then
     Result := StrPas(ResStr)
   else
     Result := '';

@@ -167,6 +167,11 @@ msgstr ""
 msgid "Enable Tomcat output window"
 msgstr ""
 
+#. fConfig..cbFileZillaVisible..Caption
+#: uConfig.dfm:419
+msgid "Enable FileZilla output window"
+msgstr ""
+
 #. fConfig..bLogSettings..Caption
 #: uConfig.dfm:428
 #. fLogOptions..Caption

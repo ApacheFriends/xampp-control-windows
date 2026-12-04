@@ -3,7 +3,8 @@ unit uTools;
 interface
 
 uses GnuGettext, Classes, Graphics, Windows, SysUtils, TlHelp32, ShellAPI,
-  Forms, Dialogs, IniFiles, Character, JCLSecurity, StrUtils, JCLFileUtils;
+  Forms, Dialogs, IniFiles, Character, JCLSecurity, StrUtils, JCLFileUtils,
+  System.UITypes;
 
 const
   cRunningColor = 200 * $10000 + 255 * $100 + 200;
@@ -11,7 +12,7 @@ const
   cStoppedColor = clBtnFace;
   cErrorColor = Graphics.clRed;
 
-  cCompileDate = 'Jun 5th 2019';
+  cCompileDate = 'Nov 16th 2026';
   cr = #13#10;
 
 type
@@ -32,6 +33,7 @@ type
     DebugLevel: integer;
     Language: string;
     TomcatVisible: boolean;
+    FileZillaVisible: boolean;
     Minimized: boolean;
 
     ASApache: boolean;
@@ -146,6 +148,7 @@ var
 procedure LoadSettings;
 procedure SaveSettings;
 procedure GetSubDirectories(const directory : string; list : TStrings);
+procedure RegisterEarlyShutdown;
 function FindMatchText(Strings: TStrings; const SubStr: string): Integer;
 function GetWinDir: string;
 function IsWindowsAdmin: boolean;
@@ -160,10 +163,16 @@ function TerminateProcessByID(ProcessID: Cardinal): Boolean;
 function RemoveWhiteSpace(const s: string): string;
 function RemoveDuplicatePorts(s: string): string;
 function CompareStrings(List: TStringList; Index1, Index2: Integer): Integer;
+function IsSystemEndingSession: Boolean;
+function SetShutdownBlockReason(Wnd: HWND; const Reason: string): Boolean;
+function ClearShutdownBlockReason(Wnd: HWND): Boolean;
 
 implementation
 
 uses uMain;
+
+function ShutdownBlockReasonCreate(hWnd: HWND; pwszReason: LPCWSTR): BOOL; stdcall; external 'user32.dll';
+function ShutdownBlockReasonDestroy(hWnd: HWND): BOOL; stdcall; external 'user32.dll';
 
 procedure LoadSettings;
 var
@@ -179,6 +188,7 @@ begin
     Config.DebugLevel := mi.ReadInteger('Common', 'Debuglevel', 0);
     Config.Language := mi.ReadString('Common', 'Language', '');
     Config.TomcatVisible := mi.ReadBool('Common', 'TomcatVisible', true);
+    Config.FileZillaVisible := mi.ReadBool('Common', 'FileZillaVisible', true);
     Config.LogSettings.Font := mi.ReadString('LogSettings', 'Font', 'Arial');
     Config.LogSettings.FontSize := mi.ReadInteger('LogSettings', 'FontSize', 10);
     Config.Minimized := mi.ReadBool('Common', 'Minimized', false);
@@ -216,8 +226,8 @@ begin
 
     Config.BinaryNames.Apache := mi.ReadString('BinaryNames', 'Apache', 'httpd.exe');
     Config.BinaryNames.MySQL := mi.ReadString('BinaryNames', 'MySQL', 'mysqld.exe');
-    Config.BinaryNames.FileZilla := mi.ReadString('BinaryNames', 'FileZilla', 'filezillaserver.exe');
-    Config.BinaryNames.FileZillaAdmin := mi.ReadString('BinaryNames', 'FileZillaAdmin', 'filezilla server interface.exe');
+    Config.BinaryNames.FileZilla := mi.ReadString('BinaryNames', 'FileZilla', 'filezilla-server.exe');
+    Config.BinaryNames.FileZillaAdmin := mi.ReadString('BinaryNames', 'FileZillaAdmin', 'filezilla-server-gui.exe');
     Config.BinaryNames.Mercury := mi.ReadString('BinaryNames', 'Mercury', 'mercury.exe');
     Config.BinaryNames.Tomcat := mi.ReadString('BinaryNames', 'Tomcat', 'tomcat7.exe');
 
@@ -276,6 +286,7 @@ begin
     mi.WriteInteger('Common', 'Debuglevel', Config.DebugLevel);
     mi.WriteString('Common', 'Language', Config.Language);
     mi.WriteBool('Common', 'TomcatVisible', Config.TomcatVisible);
+    mi.WriteBool('Common', 'FileZillaVisible', Config.FileZillaVisible);
     mi.WriteBool('Common', 'Minimized', Config.Minimized);
 
     mi.WriteString('LogSettings', 'Font', Config.LogSettings.Font);
@@ -430,7 +441,7 @@ begin
   j := 0;
   for i := 1 to Length(s) do
   begin
-    if not TCharacter.IsWhiteSpace(s[i]) then
+    if not s[i].IsWhiteSpace then
     begin
       inc(j);
       Result[j] := s[i];
@@ -540,14 +551,12 @@ begin
 end;
 
 function ExecuteFile(FileName, Params, DefaultDir: string; ShowCmd: integer): THandle;
-var
-  zFileName, zParams, zDir: array [0 .. 255] of Char;
 begin
   if DefaultDir = '' then
     DefaultDir := BaseDir;
   try
-    Result := ShellExecute(Application.MainForm.Handle, 'open', StrPCopy(zFileName, FileName), StrPCopy(zParams, Params),
-      StrPCopy(zDir, DefaultDir), ShowCmd);
+    Result := ShellExecute(Application.MainForm.Handle, 'open', PChar(FileName), PChar(Params),
+      PChar(DefaultDir), ShowCmd);
   except
     fMain.AddLog('Tools', Format('EXCEPTION: Problem executing file %s',[FileName]), ltError);
     Result := 0;
@@ -702,6 +711,26 @@ begin
     Result := 'en';
 end;
 
+procedure RegisterEarlyShutdown;
+begin
+  SetProcessShutdownParameters($3FF, 0);
+end;
+
+function IsSystemEndingSession: Boolean;
+begin
+  Result := GetSystemMetrics(SM_SHUTTINGDOWN) <> 0;
+end;
+
+function SetShutdownBlockReason(Wnd: HWND; const Reason: string): Boolean;
+begin
+  Result := ShutdownBlockReasonCreate(Wnd, PChar(Reason));
+end;
+
+function ClearShutdownBlockReason(Wnd: HWND): Boolean;
+begin
+  Result := ShutdownBlockReasonDestroy(Wnd);
+end;
+
 { tConfig }
 
 constructor tConfig.Create;
@@ -753,6 +782,8 @@ Config := tConfig.Create;
 Closing := False;
 appInfo := TJclFileVersionInfo.Create(Application.ExeName);
 GlobalProgramversion := appInfo.FileVersionMajor + '.' + appInfo.FileVersionMinor + '.' + appInfo.FileVersionRelease;
+if (appInfo.FileVersionBuild <> '') and (appInfo.FileVersionBuild <> '0') then
+  GlobalProgramversion := GlobalProgramversion + '.' + appInfo.FileVersionBuild;
 appInfo.Free;
 
 finalization

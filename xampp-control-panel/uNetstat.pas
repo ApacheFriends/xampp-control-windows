@@ -239,40 +239,37 @@ begin
 
   for i := 0 to NetStatTable.pTcpTable.dwNumEntries - 1 do
   begin
-    if NetStatTable.pTcpTable.table[i].dwOwningPid <> 0 then
+    PID := NetStatTable.pTcpTable.table[i].dwOwningPid;
+    Addr := NetStatTable.pTcpTable.table[i].dwLocalAddr;
+    AddrR := ((Addr and $FF000000) shr 24) or ((Addr and $00FF0000) shr 08) or ((Addr and $0000FF00) shl 08) or ((Addr and $000000FF) shl 24);
+
+    AddrStr := Cardinal2IP(Addr);
+    Port := NetStatTable.pTcpTable.table[i].dwLocalPort;
+    name := Processes.GetProcessName(PID);
+    if name <> '' then
     begin
-      PID := NetStatTable.pTcpTable.table[i].dwOwningPid;
-      Addr := NetStatTable.pTcpTable.table[i].dwLocalAddr;
-      AddrR := ((Addr and $FF000000) shr 24) or ((Addr and $00FF0000) shr 08) or ((Addr and $0000FF00) shl 08) or ((Addr and $000000FF) shl 24);
-
-      AddrStr := Cardinal2IP(Addr);
-      Port := NetStatTable.pTcpTable.table[i].dwLocalPort;
-      name := Processes.GetProcessName(PID);
-      if name <> '' then
+      PIDName := name;
+      NE := FindNetEntry(AddrR, Port, PID, PIDName);
+      if NE = nil then
       begin
-        PIDName := name;
-        NE := FindNetEntry(AddrR, Port, PID, PIDName);
-        if NE = nil then
-        begin
-          NE := tNetEntry.Create;
-          NE.AddrStr := AddrStr;
-          NE.AddrR := AddrR;
-          NE.Port := Port;
-          NE.PID := PID;
-          NE.ProcName := PIDName;
-          NE.State := nsNew;
-          NetEntryList.Add(NE);
-          lvSockets.Items.Count := lvSockets.Items.Count + 1;
+        NE := tNetEntry.Create;
+        NE.AddrStr := AddrStr;
+        NE.AddrR := AddrR;
+        NE.Port := Port;
+        NE.PID := PID;
+        NE.ProcName := PIDName;
+        NE.State := nsNew;
+        NetEntryList.Add(NE);
+        lvSockets.Items.Count := lvSockets.Items.Count + 1;
 
-          fMain.AddLog(cModuleName, Format(_('New listening socket: %s:%d'), [NE.AddrStr, NE.Port]), ltDebug);
-        end
-        else
-        begin
-          if NE.State = nsUpdatingActive then
-            NE.State := nsActive;
-          if NE.State = nsUpdatingNew then
-            NE.State := nsNew;
-        end;
+        fMain.AddLog(cModuleName, Format(_('New listening socket: %s:%d'), [NE.AddrStr, NE.Port]), ltDebug);
+      end
+      else
+      begin
+        if NE.State = nsUpdatingActive then
+          NE.State := nsActive;
+        if NE.State = nsUpdatingNew then
+          NE.State := nsNew;
       end;
     end;
   end;

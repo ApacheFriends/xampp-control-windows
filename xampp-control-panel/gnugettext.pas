@@ -547,7 +547,7 @@ constructor Create;
           i := 1;
           while i <= length(s) do
           begin
-            if (s[i] = #10) and (MidStr(s, i - 1, 1) <> #13) then
+            if (s[i] = #10) and (Copy(s, i - 1, 1) <> #13) then
             begin
               insert(#13, s, i);
               inc(i, 2);
@@ -1808,14 +1808,8 @@ constructor Create;
                 DebugWriteln('Translating ' + AnObject.ClassName + '.' + Propname);
 {$ENDIF}
                 case PropInfo^.PropType^.Kind of
-                  tkString, tkLString:
+                  tkString, tkLString, tkWString{$IFDEF UNICODE}, tkUString{$ENDIF}:
                     old := GetStrProp(AnObject, Propname);
-                  tkWString:
-                    old := GetWideStrProp(AnObject, Propname);
-{$IFDEF UNICODE}
-                  tkUString:
-                    old := GetUnicodeStrProp(AnObject, Propname);
-{$ENDIF}
                 else
                   raise Exception.Create
                     ('Internal error: Illegal property type. This problem needs to be solved by a programmer, try to find a workaround.');
@@ -2656,7 +2650,7 @@ constructor Create;
         for i := 0 to 43 do
           s[i + 1] := arrch[i];
 
-        s := MidStr(s, length(s) - 7, 8);
+        s := Copy(s, length(s) - 7, 8);
         Offset := 0;
         for i := 8 downto 1 do
           Offset := Offset shl 8 + ord(s[i]);
