@@ -2,7 +2,7 @@ unit uMySQL;
 
 interface
 
-uses GnuGettext, uBaseModule, SysUtils, Classes, Windows, ExtCtrls, StdCtrls, Buttons, uNetstatTable, uTools, uProcesses_new, uServices;
+uses GnuGettext, uBaseModule, SysUtils, Classes, Windows, ExtCtrls, StdCtrls, Buttons, uNetstatTable, uTools, uProcesses_new, uServices, Vcl.Forms;
 
 type
   tMySQL = class(tBaseModule)
@@ -223,6 +223,7 @@ var
   RC: Cardinal;
 begin
   GlobalStatus := 'starting';
+  NetStatTable.UpdateTable;
   CheckPorts;
   if isService and Config.EnableServices.MySQL then
   begin
@@ -254,9 +255,12 @@ end;
 
 procedure tMySQL.Stop;
 var
-  i, pPID: Integer;
+  i, j, pPID: integer;
   App: string;
-  RC: Cardinal;
+  ErrMsg: string;
+  RC, ExitCode, SessionID: Cardinal;
+  hProc, hEvent: THandle;
+  GracefulOK: Boolean;
 begin
   GlobalStatus := 'stopping';
   if isService and Config.EnableServices.MySQL then
@@ -278,20 +282,54 @@ begin
     begin
       for i := 0 to PIDList.Count - 1 do
       begin
-        pPID := Integer(PIDList[i]);
-        AddLog(Format(_('Attempting to stop %s app...'), [cModuleName]));
-        if not TerminateProcessByID(pPID) then
+        pPID := integer(PIDList[i]);
+        AddLog(_('Attempting to stop') + ' ' + cModuleName + ' ' + Format('(PID: %d)', [pPID]));
+        GracefulOK := False;
+        hProc := OpenProcess(SYNCHRONIZE or PROCESS_QUERY_INFORMATION, False, pPID);
+        hEvent := 0;
+        if ProcessIdToSessionId(pPID, SessionID) and (SessionID > 0) then
+          hEvent := OpenEvent(EVENT_MODIFY_STATE, False, PChar(Format('Session\%d\MySQLShutdown%d', [SessionID, pPID])));
+        if hEvent = 0 then
+          hEvent := OpenEvent(EVENT_MODIFY_STATE, False, PChar(Format('Global\MySQLShutdown%d', [pPID])));
+        if (hProc <> 0) and (hEvent <> 0) then
         begin
-          AddLog(Format(_('There may be an error, return code: %d - %s'), [RC, SystemErrorMessage(RC)]), ltError);
+          if SetEvent(hEvent) then
+          begin
+            for j := 1 to 5 do
+            begin
+              if WaitForSingleObject(hProc, 3000) = WAIT_OBJECT_0 then
+              begin
+                if GetExitCodeProcess(hProc, ExitCode) and (ExitCode = 0) then
+                  GracefulOK := True;
+                break;
+              end;
+              Application.ProcessMessages;
+            end;
+          end;
+        end;
+        if hEvent <> 0 then
+          CloseHandle(hEvent);
+        if hProc <> 0 then
+          CloseHandle(hProc);
+        if GracefulOK then
+          AddLog(Format(_('%s (PID: %d) stopped cleanly'), [cModuleName, pPID]), ltDebug)
+        else
+        begin
+          AddLog(Format(_('Graceful shutdown timed out or unavailable for %s (PID: %d); forcing termination...'), [cModuleName, pPID]), ltError);
+          if not TerminateProcessByID(pPID) then
+          begin
+            RC := GetLastError;
+            AddLog(Format(_('Problem killing PID %d (error %d)'), [pPID, RC]), ltError);
+            AddLog(_('Check that you have the proper privileges'), ltError);
+          end;
         end;
       end;
+      NetStatTable.UpdateTable;
     end
     else
     begin
       AddLog(_('No PIDs found?!'));
     end;
-
-
   end;
 end;
 
