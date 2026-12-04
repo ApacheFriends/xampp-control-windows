@@ -30,6 +30,7 @@ type
     bLanguage: TBitBtn;
     bConfigUserdefined: TBitBtn;
     cbTomcatVisible: TCheckBox;
+    cbFileZillaVisible: TCheckBox;
     bLogSettings: TButton;
     bServiceSettings: TButton;
     cbASTomcat: TCheckBox;
@@ -121,6 +122,7 @@ begin
   Config.DebugLevel := cbDebugDetails.ItemIndex;
   Config.EnableChecks.CheckDefaultPorts := cbCheckDefaultPorts.Checked;
   Config.TomcatVisible := cbTomcatVisible.Checked;
+  Config.FileZillaVisible := cbFileZillaVisible.Checked;
   Config.Minimized := cbMinimized.Checked;
 
   Config.ASApache := cbASApache.Checked;
@@ -161,6 +163,7 @@ begin
   cbDebugDetails.ItemIndex := Config.DebugLevel;
   cbCheckDefaultPorts.Checked := Config.EnableChecks.CheckDefaultPorts;
   cbTomcatVisible.Checked := Config.TomcatVisible;
+  cbFileZillaVisible.Checked := Config.FileZillaVisible;
   cbMinimized.Checked := Config.Minimized;
 
   cbASApache.Checked := Config.ASApache;

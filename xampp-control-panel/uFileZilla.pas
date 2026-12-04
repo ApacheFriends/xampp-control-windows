@@ -79,6 +79,7 @@ end;
 constructor tFileZilla.Create;
 var
   ServerApp, ServerAppBackup: string;
+  ReqTools: array [0 .. 2] of string;
 begin
   inherited;
   ModuleName := cModuleName;
@@ -86,7 +87,11 @@ begin
   GlobalStatus := 'starting';
   AddLog(_('Initializing module...'), ltDebug);
   ServerApp := BaseDir + 'FileZillaFTP\' + Config.BinaryNames.FileZilla;
-  ServerAppBackup := BaseDir + 'FileZillaFTP\FileZilla server.exe';
+  ServerAppBackup := BaseDir + 'FileZillaFTP\filezilla-server.exe';
+  ReqTools[0] := basedir + 'filezilla_start.bat';
+  ReqTools[1] := basedir + 'filezilla_stop.bat';
+  ReqTools[2] := basedir + 'filezilla_service.bat';
+
   AddLog(_('Checking for module existence...'), ltDebug);
   if not FileExists(ServerApp) then
   begin
@@ -112,6 +117,21 @@ begin
   end;
 
   AddLog(_('Checking for required tools...'), ltDebug);
+  if not FileExists(ReqTools[0]) then
+  begin
+    pStatus.Color := cErrorColor;
+    AddLog(_('Problem detected: Required Tool filezilla_start.bat Not Found!'), ltError);
+  end;
+  if not FileExists(ReqTools[1]) then
+  begin
+    pStatus.Color := cErrorColor;
+    AddLog(_('Problem detected: Required Tool filezilla_stop.bat Not Found!'), ltError);
+  end;
+  if not FileExists(ReqTools[2]) then
+  begin
+    pStatus.Color := cErrorColor;
+    AddLog(_('Problem detected: Required Tool filezilla_service.bat Not Found!'), ltError);
+  end;
 
   CheckIsService;
   CheckPorts;
@@ -187,47 +207,52 @@ end;
 
 procedure tFileZilla.ServiceInstall;
 var
-  App, Param1, Param2, Param3: string;
+  App, Param: string;
   RC: integer;
 begin
-  App := BaseDir + 'filezillaftp\' + Config.BinaryNames.FileZilla;
-  Param1 := '-install auto';
-  Param2 := '-servicename ' + RemoveWhiteSpace(Config.ServiceNames.FileZilla);
-  Param3 := '-servicedisplayname ' + Config.ServiceNames.FileZilla;
-  AddLog(_('Setting Service Name...'));
-  AddLog(Format(_('Executing "%s %s"'), [App, Param2]), ltDebug);
-  ExecuteFile(App, Param2, BaseDir, SW_HIDE);
-  AddLog(_('Setting Service Display Name...'));
-  AddLog(Format(_('Executing "%s %s"'), [App, Param3]), ltDebug);
-  ExecuteFile(App, Param3, BaseDir, SW_HIDE);
-  AddLog(_('Installing service...'));
-  AddLog(Format(_('Executing "%s %s"'), [App, Param1]), ltDebug);
-  RC := RunAsAdmin(App, Param1, SW_HIDE);
-  if RC = 0 then
-    AddLog(Format(_('Return code: %d'), [RC]), ltDebug)
+  Param := '/c "' + basedir + 'filezilla_service.bat" install ' + Config.ServiceNames.FileZilla;
+  if FileExists('c:\Windows\sysnative\cmd.exe') then
+    App := 'c:\Windows\sysnative\cmd.exe'
   else
-    AddLog(Format(_('There may be an error, return code: %d - %s'), [RC, SystemErrorMessage(RC)]), ltError);
+    App := 'cmd';
+  AddLog(_('Installing service...'));
+  AddLog(Format(_('Executing "%s" "%s"'), [App, Param]), ltDebug);
+  //RC:=ShellExecute_AndWait('open', App, Param, '', SW_HIDE, true);
+  RC:=RunAsAdmin(App, Param, SW_HIDE);
+  AddLog(Format(_('Return code: %d'), [RC]), ltDebug);
+  if(RC<>0) then
+  begin
+    AddLog(Format(_('%s Service Install stopped with errors, return code: %d'), [cModuleName, RC]), ltError);
+    AddLog(_('Make sure you have Java JDK or JRE installed and the required ports are free'), ltError);
+    AddLog(_('Check the "/xampp/filezilla/logs" folder for more information'), ltError);
+  end;
 end;
 
 procedure tFileZilla.ServiceUnInstall;
 var
   App, Param: string;
-  RC: Cardinal;
+  RC: integer;
 begin
-  App := BaseDir + 'filezillaftp\' + Config.BinaryNames.FileZilla;
-  Param := '-uninstall';
-  AddLog('Uninstalling service...');
-  AddLog(Format(_('Executing "%s" "%s"'), [App, Param]), ltDebug);
-  RC := RunAsAdmin(App, Param, SW_HIDE);
-  if RC = 0 then
-    AddLog(Format(_('Return code: %d'), [RC]), ltDebug)
+  Param := '/c "' + basedir + 'filezilla_service.bat" remove ' + Config.ServiceNames.FileZilla;
+  if FileExists('c:\Windows\sysnative\cmd.exe') then
+    App := 'c:\Windows\sysnative\cmd.exe'
   else
-    AddLog(Format(_('There may be an error, return code: %d - %s'), [RC, SystemErrorMessage(RC)]), ltError);
+    App := 'cmd';
+  AddLog(_('Uninstalling service...'));
+  AddLog(Format(_('Executing "%s" "%s"'), [App, Param]), ltDebug);
+  //RC:=ShellExecute_AndWait('open', App, Param, '', SW_HIDE, true);
+  RC:=RunAsAdmin(App, Param, SW_HIDE);
+  AddLog(Format(_('Return code: %d'), [RC]), ltDebug);
+  if(RC<>0) then
+  begin
+    AddLog(Format(_('%s Service Uninstall stopped with errors, return code: %d'), [cModuleName, RC]), ltError);
+    AddLog(_('Check the "/xampp/FileZillaFTP/logs" folder for more information'), ltError);
+  end;
 end;
 
 procedure tFileZilla.Start;
 var
-  App: string;
+  App, Param: string;
   RC: Cardinal;
 begin
   GlobalStatus := 'starting';
@@ -245,20 +270,29 @@ begin
   end
   else
   begin
-    App := BaseDir + 'filezillaftp\' + Config.BinaryNames.FileZilla + ' -compat -start';
     AddLog(Format(_('Attempting to start %s app...'), [cModuleName]));
-    AddLog(Format(_('Executing "%s"'), [App]), ltDebug);
-    RC := RunProcess(App, SW_HIDE, false);
-    if RC = 0 then
-      AddLog(Format(_('Return code: %d'), [RC]), ltDebug)
+    Param := '/c "' + basedir + 'filezilla_start.bat"';
+    if FileExists('c:\Windows\sysnative\cmd.exe') then
+      App := 'c:\Windows\sysnative\cmd.exe' // 64 bit? dann DIESE shell starten!
     else
-      AddLog(Format(_('There may be an error, return code: %d - %s'), [RC, SystemErrorMessage(RC)]), ltError);
+      App := 'cmd';
+    AddLog(Format(_('Executing "%s" "%s"'), [App, Param]), ltDebug);
+    if Config.FileZillaVisible then
+      RC:=ShellExecute_AndWait('open', App, Param, '', SW_MINIMIZE, true)
+    else
+      RC:=ShellExecute_AndWait('open', App, Param, '', SW_HIDE, true);
+      AddLog(Format(_('Return code: %d'), [RC]), ltDebug);
+      if(RC<>0) then
+      begin
+        AddLog(Format(_('%s Started/Stopped with errors, return code: %d'), [cModuleName, RC]), ltError);
+        AddLog(_('Check the "/xampp/FileZillaFTP/logs" folder for more information'), ltError);
+      end;
   end;
 end;
 
 procedure tFileZilla.Stop;
 var
-  App: string;
+  App, Param: string;
   RC: Cardinal;
 begin
   GlobalStatus := 'stopping';
@@ -275,14 +309,14 @@ begin
   end
   else
   begin
-    App := BaseDir + 'filezillaftp\' + Config.BinaryNames.FileZilla + ' -compat -stop';
-    AddLog(Format(_('Attempting to stop %s app...'), [cModuleName]));
-    AddLog(Format(_('Executing "%s"'), [App]), ltDebug);
-    RC := RunProcess(App, SW_HIDE, false);
-    if RC = 0 then
-      AddLog(Format(_('Return code: %d'), [RC]), ltDebug)
+    AddLog(Format(_('Attempting to stop %s'), [cModuleName]));
+    Param := '/c "' + basedir + 'filezilla_stop.bat"';
+    if FileExists('c:\Windows\sysnative\cmd.exe') then
+      App := 'c:\Windows\sysnative\cmd.exe'
     else
-      AddLog(Format(_('There may be an error, return code: %d - %s'), [RC, SystemErrorMessage(RC)]), ltError);
+      App := 'cmd';
+    AddLog(Format(_('Executing "%s" "%s"'), [App, Param]), ltDebug);
+    ExecuteFile(App, Param, basedir, SW_HIDE);
   end;
 end;
 
