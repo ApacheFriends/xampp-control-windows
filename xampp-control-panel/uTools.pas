@@ -753,6 +753,8 @@ Config := tConfig.Create;
 Closing := False;
 appInfo := TJclFileVersionInfo.Create(Application.ExeName);
 GlobalProgramversion := appInfo.FileVersionMajor + '.' + appInfo.FileVersionMinor + '.' + appInfo.FileVersionRelease;
+if (appInfo.FileVersionBuild <> '') and (appInfo.FileVersionBuild <> '0') then
+  GlobalProgramversion := GlobalProgramversion + '.' + appInfo.FileVersionBuild;
 appInfo.Free;
 
 finalization
