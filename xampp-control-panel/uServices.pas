@@ -133,7 +133,7 @@ begin
 
   New(ssa);
 
-  EnumServicesStatus(hSCM, SERVICE_WIN32_OWN_PROCESS or SERVICE_WIN32_SHARE_PROCESS, SERVICE_ACTIVE, @ssa^[0], sizeof(ssa^), nBytesNeeded,
+  EnumServicesStatus(hSCM, SERVICE_WIN32_OWN_PROCESS or SERVICE_WIN32_SHARE_PROCESS, SERVICE_ACTIVE, LPENUM_SERVICE_STATUSW(@ssa^[0]), sizeof(ssa^), nBytesNeeded,
     nServices, nResumeHandle);
 
   for j := 0 to nServices - 1 do

@@ -453,7 +453,7 @@ end;
 procedure TfMain.bFileZillaConfigClick(Sender: TObject);
 begin
   GeneralPUClear;
-  GeneralPUAdd('FileZilla Server.xml', 'FileZillaFTP\FileZilla Server.xml');
+  GeneralPUAdd('config\settings.xml', 'FileZillaFTP\config\settings.xml');
   GeneralPUAddUserFromSL(Config.UserConfig.FileZilla);
   GeneralPUAdd();
   GeneralPUAdd(_('<Browse>'), 'FileZillaFTP', 1);

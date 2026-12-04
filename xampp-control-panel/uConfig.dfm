@@ -420,6 +420,19 @@ object fConfig: TfConfig
     TabOrder = 12
     OnClick = cbDebugClick
   end
+  object cbFileZillaVisible: TCheckBox
+    Left = 19
+    Top = 279
+    Width = 289
+    Height = 21
+    Margins.Left = 4
+    Margins.Top = 4
+    Margins.Right = 4
+    Margins.Bottom = 4
+    Caption = 'Enable FileZilla output window'
+    TabOrder = 12
+    OnClick = cbDebugClick
+  end
   object bLogSettings: TButton
     Left = 252
     Top = 431

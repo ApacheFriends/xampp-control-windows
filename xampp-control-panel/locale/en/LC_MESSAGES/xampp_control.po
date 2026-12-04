@@ -145,6 +145,11 @@ msgstr "User Defined Files"
 msgid "Enable Tomcat output window"
 msgstr "Enable Tomcat output window"
 
+#. fConfig..cbFileZillaVisible..Caption
+#: uConfig.dfm:411
+msgid "Enable FileZilla output window"
+msgstr "Enable FileZilla output window"
+
 #. fConfig..bLogSettings..Caption
 #. fLogOptions..Caption
 #: uConfig.dfm:420 uLogOptions.dfm:4
